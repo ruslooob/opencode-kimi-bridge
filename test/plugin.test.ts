@@ -300,7 +300,7 @@ function makeProviderState(context = 0) {
         api: {
           id: MODEL_ID,
           npm: "@ai-sdk/openai-compatible",
-          url: "https://api.kimi.com/coding/v1",
+          url: "https://api.kimi.ai/coding/v1",
         },
         status: "active",
         headers: {},
@@ -327,7 +327,7 @@ function makeProviderState(context = 0) {
         api: {
           id: "some-other-model",
           npm: "@ai-sdk/openai-compatible",
-          url: "https://api.kimi.com/coding/v1",
+          url: "https://api.kimi.ai/coding/v1",
         },
         status: "active",
         headers: {},
@@ -457,9 +457,9 @@ test("provider.models: retries once with a refreshed token after 401", async () 
   const provider = makeProviderState()
   const next = await hooks.provider!.models!(provider as any, { auth: validAuth({ access: "stale" }) } as any)
   expect(mock.calls.map((c) => c.url)).toEqual([
-    "https://api.kimi.com/coding/v1/models",
-    "https://auth.kimi.com/api/oauth/token",
-    "https://api.kimi.com/coding/v1/models",
+    "https://api.kimi.ai/coding/v1/models",
+    "https://auth.kimi.ai/api/oauth/token",
+    "https://api.kimi.ai/coding/v1/models",
   ])
   expect(mock.calls[2]!.headers["authorization"]).toBe("Bearer fresh")
   expect(next[MODEL_ID]!.limit?.context).toBe(131072)
@@ -488,7 +488,7 @@ test("provider.models: prefers the live auth store over a stale ctx.auth snapsho
 
 test("auth.loader: refuses to run when no credentials are persisted", async () => {
   const { fetch: f } = await getLoaderFetch(async () => undefined)
-  await expect(f("https://api.kimi.com/coding/v1/models")).rejects.toThrow(/not logged in/)
+  await expect(f("https://api.kimi.ai/coding/v1/models")).rejects.toThrow(/not logged in/)
 })
 
 test("auth.loader: apiKey sentinel is returned (opencode requires truthy)", async () => {
@@ -505,10 +505,10 @@ test("auth.loader: prefers live auth.json over a stale readAuth snapshot", async
       return { body: { ok: true } }
     })
     const { fetch: f } = await getLoaderFetch(async () => validAuth({ access: "stale", refresh: "refresh-1" }))
-    await f("https://api.kimi.com/coding/v1/chat")
+    await f("https://api.kimi.ai/coding/v1/chat")
     expect(mock.calls.map((c) => c.url)).toEqual([
-      "https://api.kimi.com/coding/v1/models",
-      "https://api.kimi.com/coding/v1/chat",
+      "https://api.kimi.ai/coding/v1/models",
+      "https://api.kimi.ai/coding/v1/chat",
     ])
     expect(mock.calls[0]!.headers["authorization"]).toBe("Bearer fresh")
     expect(mock.calls[1]!.headers["authorization"]).toBe("Bearer fresh")
@@ -523,14 +523,14 @@ test("auth.loader: owns Authorization and strips any caller-supplied value (rule
     return { body: { ok: true } }
   })
   const { fetch: f } = await getLoaderFetch(async () => validAuth({ access: jwt() }))
-  await f("https://api.kimi.com/coding/v1/chat", {
+  await f("https://api.kimi.ai/coding/v1/chat", {
     method: "POST",
     headers: { Authorization: "Bearer SHOULD-BE-OVERRIDDEN", authorization: "lower-also" },
     body: JSON.stringify({}),
   })
   expect(mock.calls.map((c) => c.url)).toEqual([
-    "https://api.kimi.com/coding/v1/models",
-    "https://api.kimi.com/coding/v1/chat",
+    "https://api.kimi.ai/coding/v1/models",
+    "https://api.kimi.ai/coding/v1/chat",
   ])
   const h = mock.calls[1]!.headers
   expect(h["authorization"]).toBe(`Bearer ${jwt()}`)
@@ -552,7 +552,7 @@ test("auth.loader: injects default thinking via private headers and strips them 
     return { body: { ok: true } }
   })
   const { fetch: f } = await getLoaderFetch(async () => validAuth())
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -586,7 +586,7 @@ test("auth.loader: injects selected reasoning_effort from private headers into t
     return { body: { ok: true } }
   })
   const { fetch: f } = await getLoaderFetch(async () => validAuth())
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -617,7 +617,7 @@ test("auth.loader: effort=auto injects only prompt_cache_key and never synthesiz
     return { body: { ok: true } }
   })
   const { fetch: f } = await getLoaderFetch(async () => validAuth())
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -651,11 +651,11 @@ test("auth.loader: refreshes when expiry is within safety window", async () => {
     return { body: { ok: true } }
   })
   const { fetch: f, writes } = await getLoaderFetch(readAuth)
-  await f("https://api.kimi.com/coding/v1/chat")
+  await f("https://api.kimi.ai/coding/v1/chat")
   expect(mock.calls.map((c) => c.url)).toEqual([
-    "https://auth.kimi.com/api/oauth/token",
-    "https://api.kimi.com/coding/v1/models",
-    "https://api.kimi.com/coding/v1/chat",
+    "https://auth.kimi.ai/api/oauth/token",
+    "https://api.kimi.ai/coding/v1/models",
+    "https://api.kimi.ai/coding/v1/chat",
   ])
   expect(mock.calls[2]!.headers["authorization"]).toBe("Bearer access-2")
   // Persisted the refreshed token + discovered model metadata.
@@ -690,8 +690,8 @@ test("auth.loader: concurrent expiring requests share one refresh exchange", asy
     body: JSON.stringify({ model: MODEL_ID, messages: [] }),
   }
 
-  const p1 = f("https://api.kimi.com/coding/v1/chat/completions", request)
-  const p2 = f("https://api.kimi.com/coding/v1/chat/completions", request)
+  const p1 = f("https://api.kimi.ai/coding/v1/chat/completions", request)
+  const p2 = f("https://api.kimi.ai/coding/v1/chat/completions", request)
   await new Promise((r) => setTimeout(r, 0))
   gate.resolve()
   await Promise.all([p1, p2])
@@ -723,7 +723,7 @@ test("provider.models and auth.loader share one in-flight refresh exchange", asy
   const loader = (await hooks.auth!.loader!(async () => expiring, {} as any)) as { fetch: typeof fetch }
 
   const modelsPromise = hooks.provider!.models!(provider as any, { auth: expiring } as any)
-  const fetchPromise = loader.fetch("https://api.kimi.com/coding/v1/chat/completions", {
+  const fetchPromise = loader.fetch("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL_ID, messages: [] }),
@@ -762,8 +762,8 @@ test("auth.loader: separate plugin instances share one refresh via the auth-stor
       body: JSON.stringify({ model: MODEL_ID, messages: [] }),
     }
 
-    const p1 = f1("https://api.kimi.com/coding/v1/chat/completions", request)
-    const p2 = f2("https://api.kimi.com/coding/v1/chat/completions", request)
+    const p1 = f1("https://api.kimi.ai/coding/v1/chat/completions", request)
+    const p2 = f2("https://api.kimi.ai/coding/v1/chat/completions", request)
     await new Promise((r) => setTimeout(r, 0))
     gate.resolve()
     await Promise.all([p1, p2])
@@ -797,7 +797,7 @@ test("auth.loader: prefers the canonical MODEL_ID slug when /models returns mult
     return { body: { ok: true } }
   })
   const { writes, fetch: f } = await getLoaderFetch(async () => current)
-  await f("https://api.kimi.com/coding/v1/chat")
+  await f("https://api.kimi.ai/coding/v1/chat")
   const persisted = writes[0]!.body as { model_id?: string; context_length?: number }
   expect(persisted.model_id).toBeUndefined()
   expect(persisted.context_length).toBeUndefined()
@@ -813,7 +813,7 @@ test("auth.loader: model discovery failure does not break refresh (graceful)", a
     return { body: { ok: true } }
   })
   const { fetch: f, writes } = await getLoaderFetch(async () => current)
-  const res = await f("https://api.kimi.com/coding/v1/chat")
+  const res = await f("https://api.kimi.ai/coding/v1/chat")
   expect(res.ok).toBe(true)
   // Persisted despite /models failing; just no model_id.
   expect((writes[0]!.body as { access: string }).access).toBe("new")
@@ -838,12 +838,12 @@ test("auth.loader: invalid_grant self-heals when the live auth store rotated mid
       return { body: { ok: true } }
     })
     const { fetch: f, writes } = await getLoaderFetch(async () => stale)
-    const res = await f("https://api.kimi.com/coding/v1/chat")
+    const res = await f("https://api.kimi.ai/coding/v1/chat")
     expect(res.ok).toBe(true)
     expect(mock.calls.map((c) => c.url)).toEqual([
-      "https://auth.kimi.com/api/oauth/token",
-      "https://api.kimi.com/coding/v1/models",
-      "https://api.kimi.com/coding/v1/chat",
+      "https://auth.kimi.ai/api/oauth/token",
+      "https://api.kimi.ai/coding/v1/models",
+      "https://api.kimi.ai/coding/v1/chat",
     ])
     expect(mock.calls[1]!.headers["authorization"]).toBe("Bearer fresh")
     expect(mock.calls[2]!.headers["authorization"]).toBe("Bearer fresh")
@@ -859,14 +859,14 @@ test("auth.loader: discovers /models on first request when auth storage only has
     return { body: { ok: true } }
   })
   const { fetch: f } = await getLoaderFetch(async () => validAuth())
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL_ID, messages: [] }),
   })
   expect(mock.calls.map((c) => c.url)).toEqual([
-    "https://api.kimi.com/coding/v1/models",
-    "https://api.kimi.com/coding/v1/chat/completions",
+    "https://api.kimi.ai/coding/v1/models",
+    "https://api.kimi.ai/coding/v1/chat/completions",
   ])
   const sentBody = JSON.parse(mock.calls[1]!.body as string)
   expect(sentBody.model).toBe("k2p5")
@@ -880,12 +880,12 @@ test("auth.loader: caches discovered model info for subsequent requests in the s
     return { body: { ok: true } }
   })
   const { fetch: f } = await getLoaderFetch(async () => validAuth())
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL_ID, turn: 1 }),
   })
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL_ID, turn: 2 }),
@@ -902,7 +902,7 @@ test("auth.loader: rewrites wire `model` to the discovered server id (Option A)"
   } as unknown as ReturnType<typeof validAuth>
   mock = installFetchMock(() => ({ body: { ok: true } }))
   const { fetch: f } = await getLoaderFetch(async () => current)
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL_ID, messages: [] }),
@@ -918,7 +918,7 @@ test("auth.loader: leaves body untouched when discovered id equals MODEL_ID", as
   mock = installFetchMock(() => ({ body: { ok: true } }))
   const { fetch: f } = await getLoaderFetch(async () => current)
   const originalBody = JSON.stringify({ model: MODEL_ID, x: 1 })
-  await f("https://api.kimi.com/coding/v1/chat/completions", {
+  await f("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: originalBody,
@@ -935,7 +935,7 @@ test("auth.loader: preserves Request input headers while still rewriting Authori
         model_id: "k2p5",
       }) as unknown as ReturnType<typeof validAuth>,
   )
-  const req = new Request("https://api.kimi.com/coding/v1/chat/completions", {
+  const req = new Request("https://api.kimi.ai/coding/v1/chat/completions", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -966,17 +966,17 @@ test("auth.loader: 401 triggers exactly one forced refresh + retry (no infinite 
     return { status: 401, body: { error: "unauthorized" } }
   })
   const { fetch: f } = await getLoaderFetch(readAuth)
-  const res = await f("https://api.kimi.com/coding/v1/chat")
+  const res = await f("https://api.kimi.ai/coding/v1/chat")
   expect(res.status).toBe(401)
   const urls = mock.calls.map((c) => c.url)
   // Expected order: startup discovery with stale token → stale call → refresh
   // → /models discovery with fresh token → retry with fresh token → STOP.
   expect(urls).toEqual([
-    "https://api.kimi.com/coding/v1/models",
-    "https://api.kimi.com/coding/v1/chat",
-    "https://auth.kimi.com/api/oauth/token",
-    "https://api.kimi.com/coding/v1/models",
-    "https://api.kimi.com/coding/v1/chat",
+    "https://api.kimi.ai/coding/v1/models",
+    "https://api.kimi.ai/coding/v1/chat",
+    "https://auth.kimi.ai/api/oauth/token",
+    "https://api.kimi.ai/coding/v1/models",
+    "https://api.kimi.ai/coding/v1/chat",
   ])
   expect(mock.calls[1]!.headers["authorization"]).toBe("Bearer stale")
   expect(mock.calls[4]!.headers["authorization"]).toBe("Bearer fresh")
@@ -991,8 +991,8 @@ test("auth.methods[0].authorize returns URL + instructions + async callback", as
         body: {
           device_code: "dc",
           user_code: "WXYZ-1234",
-          verification_uri: "https://auth.kimi.com/device",
-          verification_uri_complete: "https://auth.kimi.com/device?u=WXYZ-1234",
+          verification_uri: "https://www.kimi.ai/code/authorize_device",
+          verification_uri_complete: "https://www.kimi.ai/code/authorize_device?user_code=WXYZ-1234",
           expires_in: 60,
           interval: 1,
         },
@@ -1006,7 +1006,7 @@ test("auth.methods[0].authorize returns URL + instructions + async callback", as
   const { hooks } = await getHooks()
   const method = hooks.auth!.methods![0] as { authorize: () => Promise<any> }
   const r = await method.authorize()
-  expect(r.url).toBe("https://auth.kimi.com/device?u=WXYZ-1234")
+  expect(r.url).toBe("https://www.kimi.ai/code/authorize_device?user_code=WXYZ-1234")
   expect(r.instructions).toContain("WXYZ-1234")
   const cb = await r.callback()
   expect(cb.type).toBe("success")
@@ -1022,8 +1022,8 @@ test("auth callback prints a schema-valid config snippet with top-level model va
         body: {
           device_code: "dc",
           user_code: "WXYZ-1234",
-          verification_uri: "https://auth.kimi.com/device",
-          verification_uri_complete: "https://auth.kimi.com/device?u=WXYZ-1234",
+          verification_uri: "https://www.kimi.ai/code/authorize_device",
+          verification_uri_complete: "https://www.kimi.ai/code/authorize_device?user_code=WXYZ-1234",
           expires_in: 60,
           interval: 1,
         },
@@ -1084,4 +1084,158 @@ test("auth callback prints a schema-valid config snippet with top-level model va
   expect(model.variants?.off).toEqual({ reasoning_effort: "off" })
   expect(model.variants?.auto).toEqual({ reasoning_effort: "auto" })
   expect(model.options?.variants).toBeUndefined()
+})
+
+
+function makeV2Context() {
+  const integration = { id: PROVIDER_ID, name: PROVIDER_ID }
+  const methods: any[] = []
+  const providers: any[] = []
+  const providerTransforms: Array<(editor: any) => void> = []
+  const providerEditor = {
+    add: (definition: unknown) => {
+      providers[0] = definition
+    },
+  }
+  const hooks: Record<string, (event: any) => Promise<void>> = {}
+  const ctx = {
+    integration: {
+      transform: async (callback: (editor: any) => void) =>
+        callback({
+          update: (_id: string, update: (value: any) => void) => update(integration),
+          method: {
+            remove: () => undefined,
+            update: (registration: unknown) => methods.push(registration),
+          },
+        }),
+      connection: {
+        active: async () => undefined,
+        resolve: async () => undefined,
+      },
+    },
+    provider: {
+      transform: async (callback: (editor: any) => void) => {
+        providerTransforms.push(callback)
+        callback(providerEditor)
+      },
+      reload: async () => {
+        for (const callback of providerTransforms) callback(providerEditor)
+      },
+    },
+    session: {
+      hook: async (name: string, callback: (event: any) => Promise<void>) => {
+        hooks[name] = callback
+      },
+    },
+  } as unknown as Parameters<typeof pluginModule.setup>[0]
+  return { ctx, integration, methods, providers, hooks }
+}
+
+test("v2 setup registers Kimi subscription OAuth and its model", async () => {
+  const { ctx, integration, methods, providers } = makeV2Context()
+  await pluginModule.setup(ctx)
+
+  expect(integration.name).toBe("Kimi (subscription)")
+  expect(methods).toHaveLength(1)
+  expect(methods[0].method).toEqual({
+    id: "kimi-subscription",
+    type: "oauth",
+    label: "Kimi Code (device flow)",
+  })
+  expect(typeof methods[0].authorize).toBe("function")
+  expect(typeof methods[0].refresh).toBe("function")
+  expect(providers).toHaveLength(1)
+  expect(providers[0].info).toMatchObject({
+    id: PROVIDER_ID,
+    integrationID: PROVIDER_ID,
+    name: "Kimi (subscription)",
+    package: "@opencode/ai/providers/openai-compatible",
+    settings: { baseURL: "https://api.kimi.ai/coding/v1" },
+  })
+  expect(providers[0].models[0].variants.map((variant: { id: string }) => variant.id)).toEqual([
+    "off",
+    "auto",
+    "low",
+    "medium",
+    "high",
+  ])
+})
+
+test("v2 http.request adds Kimi headers and variant body fields", async () => {
+  const { ctx, hooks } = makeV2Context()
+  await pluginModule.setup(ctx)
+  const hook = hooks["http.request"]!
+
+  for (const [variant, expected] of [
+    ["off", { thinking: { type: "disabled" } }],
+    ["auto", {}],
+    ["high", { thinking: { type: "enabled" }, reasoning_effort: "high" }],
+  ] as const) {
+    const event = {
+      sessionID: "session-v2",
+      model: { providerID: PROVIDER_ID, id: MODEL_ID, variant },
+      request: new Request("https://api.kimi.ai/coding/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: "Bearer access", "Content-Type": "application/json" },
+        body: JSON.stringify({ model: MODEL_ID, messages: [] }),
+      }),
+    }
+    await hook(event)
+    const body = await event.request.json()
+    expect(body).toMatchObject({ model: MODEL_ID, prompt_cache_key: "session-v2", ...expected })
+    if (variant === "auto") {
+      expect(body.thinking).toBeUndefined()
+      expect(body.reasoning_effort).toBeUndefined()
+    }
+    expect(event.request.headers.get("authorization")).toBe("Bearer access")
+    expect(event.request.headers.get("user-agent")).toMatch(/^KimiCLI\//)
+    expect(event.request.headers.get("x-msh-device-id")).toMatch(/^[0-9a-f]{32}$/)
+  }
+})
+
+
+test("v2 registers every model returned by Kimi discovery", async () => {
+  const discovered = [
+    { id: MODEL_ID, display_name: "K2.8 Preview", context_length: 1_048_576 },
+    { id: "kimi-for-coding-highspeed", display_name: "K2.7 Code Highspeed", context_length: 262_144 },
+    { id: "k3", display_name: "K3", context_length: 1_048_576 },
+    { id: "k3-256k", display_name: "K3-256k", context_length: 262_144, supports_video_in: false },
+    { id: "k3.1-pro", display_name: "K3.1 Pro", context_length: 1_048_576 },
+    {
+      id: "k3.1-pro-highspeed",
+      display_name: "K3.1 Pro Highspeed 2x Usage Cost",
+      context_length: 1_048_576,
+    },
+  ]
+  mock = installFetchMock((call) => {
+    if (call.url.includes("device_authorization")) {
+      return {
+        body: {
+          device_code: "dc",
+          user_code: "MODEL-LIST",
+          verification_uri: "https://www.kimi.ai/code/authorize_device",
+          expires_in: 60,
+          interval: 1,
+        },
+      }
+    }
+    if (call.url.endsWith("/coding/v1/models")) return { body: { data: discovered } }
+    return { body: { access_token: "A", refresh_token: "R", token_type: "Bearer", expires_in: 900 } }
+  })
+  const { ctx, methods, providers } = makeV2Context()
+  await pluginModule.setup(ctx)
+
+  const authorization = await methods[0].authorize({})
+  expect(authorization.url).toBe("https://www.kimi.ai/code/authorize_device")
+  const credential = await authorization.callback
+
+  expect(credential.metadata?.models).toHaveLength(6)
+  expect(providers[0].models.map((model: { id: string }) => model.id)).toEqual(discovered.map((model) => model.id))
+  const pro = providers[0].models.find((model: { id: string }) => model.id === "k3.1-pro")
+  expect(pro).toMatchObject({
+    id: "k3.1-pro",
+    modelID: "k3.1-pro",
+    name: "K3.1 Pro",
+    limit: { context: 1_048_576, output: 32_000 },
+  })
 })

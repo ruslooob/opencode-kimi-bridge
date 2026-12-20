@@ -1,18 +1,14 @@
 import type { Plugin, PluginModule } from "@opencode-ai/plugin"
+import { Credential, Integration, Model, Plugin as PluginV2, Provider } from "@opencode/plugin"
 import { isAuthExpiring, refreshAuthWithLock } from "./auth-refresh.ts"
 import { isOAuthAuth, readAuth, type OAuthAuth } from "./auth-store.ts"
 import { API_BASE_URL, MODEL_ID, PROVIDER_ID } from "./constants.ts"
 import { kimiHeaders } from "./headers.ts"
-import { type KimiModelInfo, listModels, pollDeviceToken, startDeviceAuth } from "./oauth.ts"
+import { type KimiModelInfo, listModels, pollDeviceToken, refreshToken, startDeviceAuth } from "./oauth.ts"
 
-// IMPORTANT: this module must have exactly ONE export — the default
-// PluginModule object. opencode's plugin loader detects the v1 format
-// ({ id, server }) via readV1Plugin *before* falling back to
-// getLegacyPlugins — which iterates every export and throws "Plugin export
-// is not a function" on any non-callable value. The v1 path is more
-// reliable on Windows where Bun standalone dynamic imports can produce
-// module namespace objects with unexpected non-function metadata.
-// Keep constants in constants.ts and import them here.
+// This module has exactly ONE export: the default dual-version definition.
+// OpenCode v2 calls setup(); OpenCode v1 calls server(). Keep constants and
+// helpers unexported so both loaders see the same stable module shape.
 
 type ModelDiscovery = {
   model_id?: string
@@ -338,7 +334,7 @@ function buildConfigBlock(info: { model_id: string; display?: string; supports_i
 }
 
 /**
- * Plugin entry point.
+ * Legacy v1 plugin entry point.
  *
  * Responsibilities, in order of execution:
  *   1. `auth`    — register device-flow OAuth login under the
@@ -686,10 +682,205 @@ const plugin: Plugin = async ({ client }) => {
   }
 }
 
-// v1 PluginModule format — bypasses getLegacyPlugins entirely.
-// For npm-sourced plugins, id is optional (falls back to package.json name),
-// but we set it explicitly for clarity.
+const V2_PROVIDER_ID = Provider.ID.make(PROVIDER_ID)
+const V2_INTEGRATION_ID = Integration.ID.make(PROVIDER_ID)
+const V2_METHOD_ID = Integration.MethodID.make("kimi-subscription")
+
+type V2Context = Parameters<PluginV2.Plugin["setup"]>[0]
+
+function storedV2Models(value: unknown): KimiModelInfo[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (model): model is KimiModelInfo => Boolean(model) && typeof model === "object" && typeof model.id === "string",
+  )
+}
+
+function discoveryMetadata(models: KimiModelInfo[]) {
+  return {
+    models: models.map((model) => Object.fromEntries(Object.entries(model).filter(([, value]) => value !== undefined))),
+  }
+}
+
+function v2Model(model: KimiModelInfo): Model.Info {
+  const id = Model.ID.make(model.id)
+  const input = ["text", ...(model.supports_image_in === false ? [] : ["image"])]
+  if (model.supports_video_in) input.push("video")
+  return {
+    ...Model.Info.default(V2_PROVIDER_ID, id),
+    modelID: id,
+    name: model.display_name ?? model.id,
+    capabilities: { tools: true, input, output: ["text"] },
+    cost: [],
+    limit: {
+      context: model.context_length ?? 200_000,
+      output: 32_000,
+    },
+    variants: ["off", "auto", "low", "medium", "high"].map((variant) => ({
+      id: Model.VariantID.make(variant),
+    })),
+  }
+}
+
+function v2Models(models: KimiModelInfo[]) {
+  const unique = new Map(models.map((model) => [model.id, model]))
+  if (unique.size === 0) unique.set(MODEL_ID, { id: MODEL_ID, display_name: "Kimi For Coding" })
+  return Array.from(unique.values(), v2Model)
+}
+
+function applyV2RequestFields(body: Record<string, unknown>, event: { sessionID: string; model: Model.Ref }) {
+  body.prompt_cache_key = event.sessionID
+  delete body.reasoningEffort
+  switch (event.model.variant) {
+    case "off":
+      body.thinking = { type: "disabled" }
+      delete body.reasoning_effort
+      break
+    case "auto":
+      delete body.thinking
+      delete body.reasoning_effort
+      break
+    case "low":
+    case "medium":
+    case "high":
+      body.thinking = { type: "enabled" }
+      body.reasoning_effort = event.model.variant
+      break
+    default:
+      body.thinking ??= { type: "enabled" }
+      break
+  }
+}
+
+async function setupV2(ctx: V2Context) {
+  let discovery: KimiModelInfo[] = []
+  let discoveryPromise: Promise<KimiModelInfo[]> | undefined
+
+  const discover = (access: string) => {
+    if (!discoveryPromise) {
+      discoveryPromise = listModels(access)
+        .then((models) => {
+          discovery = models
+          return discovery
+        })
+        .finally(() => {
+          discoveryPromise = undefined
+        })
+    }
+    return discoveryPromise
+  }
+
+  const discoverActive = async () => {
+    const connection = await ctx.integration.connection.active(PROVIDER_ID)
+    if (!connection) return discovery
+    const credential = await ctx.integration.connection.resolve(connection)
+    if (credential?.type !== "oauth") return discovery
+    if (discovery.length === 0) discovery = storedV2Models(credential.metadata?.models)
+    try {
+      return await discover(credential.access)
+    } catch (error) {
+      if (discovery.length > 0) return discovery
+      throw error
+    }
+  }
+
+  await ctx.integration.transform((editor) => {
+    editor.update(PROVIDER_ID, (integration) => {
+      integration.name = "Kimi (subscription)"
+    })
+    editor.method.remove(PROVIDER_ID, { type: "key" })
+    editor.method.update({
+      integrationID: V2_INTEGRATION_ID,
+      method: {
+        id: V2_METHOD_ID,
+        type: "oauth",
+        label: "Kimi Code (device flow)",
+      },
+      authorize: async () => {
+        const device = await startDeviceAuth()
+        return {
+          url: device.verification_uri_complete ?? device.verification_uri,
+          instructions: `Open the URL above and approve code ${device.user_code}. This window will continue automatically.`,
+          mode: "auto",
+          expiresAt: Date.now() + device.expires_in * 1000,
+          callback: (async () => {
+            const tokens = await pollDeviceToken(device)
+            try {
+              await discover(tokens.access_token)
+            } catch {}
+            await ctx.provider.reload()
+            return Credential.OAuth.make({
+              type: "oauth",
+              methodID: V2_METHOD_ID,
+              refresh: tokens.refresh_token,
+              access: tokens.access_token,
+              expires: Date.now() + tokens.expires_in * 1000,
+              metadata: discoveryMetadata(discovery),
+            })
+          })(),
+        }
+      },
+      refresh: async (credential) => {
+        if (discovery.length === 0) discovery = storedV2Models(credential.metadata?.models)
+        const tokens = await refreshToken(credential.refresh)
+        try {
+          await discover(tokens.access_token)
+        } catch {}
+        await ctx.provider.reload()
+        return Credential.OAuth.make({
+          ...credential,
+          refresh: tokens.refresh_token,
+          access: tokens.access_token,
+          expires: Date.now() + tokens.expires_in * 1000,
+          metadata: { ...credential.metadata, ...discoveryMetadata(discovery) },
+        })
+      },
+    })
+  })
+
+  try {
+    await discoverActive()
+  } catch {}
+
+  await ctx.provider.transform((editor) => {
+    editor.add({
+      info: {
+        ...Provider.Info.empty(V2_PROVIDER_ID),
+        integrationID: V2_INTEGRATION_ID,
+        name: "Kimi (subscription)",
+        package: "@opencode/ai/providers/openai-compatible",
+        settings: { baseURL: API_BASE_URL },
+      },
+      models: v2Models(discovery),
+    })
+  })
+
+  await ctx.session.hook(
+    "http.request",
+    async (event) => {
+      if (discovery.length === 0) {
+        try {
+          await discoverActive()
+          await ctx.provider.reload()
+        } catch {}
+      }
+      for (const [key, value] of Object.entries(kimiHeaders())) event.request.headers.set(key, value)
+      const text = await event.request.clone().text()
+      if (!text) return
+      try {
+        const parsed = JSON.parse(text)
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return
+        applyV2RequestFields(parsed as Record<string, unknown>, event)
+        event.request = new Request(event.request, { body: JSON.stringify(parsed) })
+      } catch {}
+    },
+    { providerID: V2_PROVIDER_ID },
+  )
+}
+
 export default {
-  id: "opencode-kimi-full",
+  ...PluginV2.define({
+    id: "opencode-kimi-full",
+    setup: setupV2,
+  }),
   server: plugin,
 } satisfies PluginModule

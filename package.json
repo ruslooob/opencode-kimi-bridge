@@ -40,17 +40,19 @@
     "prompt-cache-key"
   ],
   "peerDependencies": {
-    "@opencode-ai/plugin": ">=1.4.6"
+    "@opencode-ai/plugin": ">=1.4.6",
+    "@opencode/plugin": ">=2.6.6"
   },
   "engines": {
     "opencode": ">=1.4.6"
   },
   "dependencies": {
-    "@opentui/core": "0.1.99",
-    "@opentui/solid": "0.1.99"
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18"
   },
   "devDependencies": {
     "@opencode-ai/plugin": "^1.4.7",
+    "@opencode/plugin": "^2.6.6",
     "@types/node": "^22.0.0",
     "typescript": "^5.6.0"
   }

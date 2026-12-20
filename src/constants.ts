@@ -1,8 +1,9 @@
-// Values mirror kimi-cli v1.41.0 1:1. When upstream bumps, update here and
-// nothing else in the codebase should hard-code these strings.
+// Identity values mirror kimi-cli v1.41.0; endpoints use the official global
+// region profile from research/kimi-code/packages/account/src/region.ts.
+// When upstream bumps the identity, update the pinned version and headers.
 //
 // Source of truth: research/kimi-cli/src/kimi_cli/constant.py,
-// research/kimi-cli/src/kimi_cli/auth/oauth.py
+// research/kimi-code/packages/account/src/constants.ts
 //
 // NOTE: client_id is a public constant shipped inside the official CLI, not a
 // secret.
@@ -14,14 +15,14 @@ export const KIMI_CLI_VERSION = "1.41.0"
 // ("access_terminated_error: only available for Coding Agents").
 export const USER_AGENT = `KimiCLI/${KIMI_CLI_VERSION}`
 
-export const OAUTH_HOST = "https://auth.kimi.com"
+export const OAUTH_HOST = "https://auth.kimi.ai"
 export const OAUTH_DEVICE_AUTH_URL = `${OAUTH_HOST}/api/oauth/device_authorization`
 export const OAUTH_TOKEN_URL = `${OAUTH_HOST}/api/oauth/token`
 export const OAUTH_CLIENT_ID = "17e5f671-d194-4dfb-9706-5516cb48c098"
 export const OAUTH_DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code"
 export const OAUTH_REFRESH_GRANT = "refresh_token"
 
-export const API_BASE_URL = "https://api.kimi.com/coding/v1"
+export const API_BASE_URL = "https://api.kimi.ai/coding/v1"
 export const MODEL_ID = "kimi-for-coding"
 
 // Provider id the user must use in their opencode config. Intentionally NOT

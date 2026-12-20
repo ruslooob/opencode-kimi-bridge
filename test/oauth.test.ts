@@ -24,8 +24,8 @@ test("startDeviceAuth posts client_id as form-encoded to the device endpoint", a
     body: {
       device_code: "dc",
       user_code: "USER-1234",
-      verification_uri: "https://auth.kimi.com/device",
-      verification_uri_complete: "https://auth.kimi.com/device?u=USER-1234",
+      verification_uri: "https://www.kimi.ai/code/authorize_device",
+      verification_uri_complete: "https://www.kimi.ai/code/authorize_device?user_code=USER-1234",
       expires_in: 600,
       interval: 5,
     },

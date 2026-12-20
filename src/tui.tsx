@@ -1,8 +1,11 @@
 /** @jsxImportSource @opentui/solid */
 import type { JSX } from "@opentui/solid"
-import type { TuiPlugin, TuiPluginApi, TuiPluginModule } from "@opencode-ai/plugin/tui"
+import { Plugin as TuiPlugin } from "@opencode/plugin/tui"
 import { ensureFreshStoredAuth } from "./auth-refresh.ts"
+import { PROVIDER_ID } from "./constants.ts"
 import { fetchUsage, parseUsagePayload, type UsageRow } from "./usage.ts"
+
+type TuiPluginApi = TuiPlugin.Context
 
 type UsageViewRow = UsageRow & {
   remaining: number
@@ -27,9 +30,9 @@ function usageViewRow(row: UsageRow): UsageViewRow {
 }
 
 function usageTone(api: TuiPluginApi, row: UsageViewRow) {
-  if (row.ratio <= 0.1) return api.theme.current.error
-  if (row.ratio <= 0.3) return api.theme.current.warning
-  return api.theme.current.primary
+  if (row.ratio <= 0.1) return api.theme.error
+  if (row.ratio <= 0.3) return api.theme.warning
+  return api.theme.primary
 }
 
 function usageBar(row: UsageViewRow) {
@@ -40,7 +43,7 @@ function usageBar(row: UsageViewRow) {
   }
 }
 
-function UsageLoadingRow(props: { label: string; theme: TuiPluginApi["theme"]["current"] }): JSX.Element {
+function UsageLoadingRow(props: { label: string; theme: TuiPluginApi["theme"] }): JSX.Element {
   return (
     <box gap={0} width="100%">
       <text fg={props.theme.text}>{props.label}</text>
@@ -59,7 +62,7 @@ function UsageLoadingRow(props: { label: string; theme: TuiPluginApi["theme"]["c
 function UsageDialog(props: { api: TuiPluginApi; rows?: UsageRow[]; loading?: boolean }): JSX.Element {
   const rows = (props.rows ?? []).map(usageViewRow)
   const close = () => props.api.ui.dialog.clear()
-  const theme = props.api.theme.current
+  const theme = props.api.theme
 
   return (
     <box paddingLeft={2} paddingRight={2} gap={1}>
@@ -110,54 +113,64 @@ function UsageDialog(props: { api: TuiPluginApi; rows?: UsageRow[]; loading?: bo
   )
 }
 
-const tui: TuiPlugin = async (api) => {
-  let usageRequestId = 0
-
-  api.command.register(() => [
-    {
-      title: "Kimi usage",
-      value: "kimi.usage",
-      description: "Show Kimi Code subscription usage",
-      category: "Kimi",
-      slash: {
-        name: "kimi:usage",
-      },
-      onSelect: async () => {
-        const requestId = ++usageRequestId
-        let dismissed = false
-        let replacing = false
-        const isCurrent = () => usageRequestId === requestId && !dismissed
-        const markDismissed = () => {
-          if (!replacing) dismissed = true
-        }
-
-        api.ui.dialog.replace(() => <UsageDialog api={api} loading />, markDismissed)
-        try {
-          const auth = await ensureFreshStoredAuth()
-          const payload = await fetchUsage(auth.access)
-          const rows = parseUsagePayload(payload)
-          if (!isCurrent()) return
-          replacing = true
-          try {
-            api.ui.dialog.replace(() => <UsageDialog api={api} rows={rows} />, markDismissed)
-          } finally {
-            replacing = false
-          }
-        } catch (error) {
-          if (!isCurrent()) return
-          api.ui.dialog.clear()
-          api.ui.toast({
-            message: error instanceof Error ? error.message : "Failed to fetch Kimi usage.",
-            variant: "error",
-            duration: 6_000,
-          })
-        }
-      },
-    },
-  ])
+async function usageAccessToken(api: TuiPluginApi) {
+  const credentials = await api.client.credential.list()
+  const active = credentials.find(
+    (credential) =>
+      credential.integrationID === PROVIDER_ID && credential.active && credential.value.type === "oauth",
+  )
+  if (active?.value.type === "oauth") return active.value.access
+  return (await ensureFreshStoredAuth()).access
 }
 
-export default {
+export default TuiPlugin.define({
   id: "opencode-kimi-full-usage",
-  tui,
-} satisfies TuiPluginModule
+  async setup(api) {
+    let usageRequestId = 0
+
+    api.keymap.layer(() => ({
+      commands: [
+        {
+          id: "kimi.usage",
+          title: "Kimi usage",
+          description: "Show Kimi Code subscription usage",
+          group: "Kimi",
+          palette: true,
+          slash: {
+            name: "kimi:usage",
+          },
+          run: async () => {
+            const requestId = ++usageRequestId
+            let dismissed = false
+            let replacing = false
+            const isCurrent = () => usageRequestId === requestId && !dismissed
+            const markDismissed = () => {
+              if (!replacing) dismissed = true
+            }
+
+            api.ui.dialog.show(() => <UsageDialog api={api} loading />, markDismissed)
+            try {
+              const payload = await fetchUsage(await usageAccessToken(api))
+              const rows = parseUsagePayload(payload)
+              if (!isCurrent()) return
+              replacing = true
+              try {
+                api.ui.dialog.show(() => <UsageDialog api={api} rows={rows} />, markDismissed)
+              } finally {
+                replacing = false
+              }
+            } catch (error) {
+              if (!isCurrent()) return
+              api.ui.dialog.clear()
+              api.ui.toast.show({
+                message: error instanceof Error ? error.message : "Failed to fetch Kimi usage.",
+                variant: "error",
+                duration: 6_000,
+              })
+            }
+          },
+        },
+      ],
+    }))
+  },
+})

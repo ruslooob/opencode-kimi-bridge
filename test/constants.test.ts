@@ -16,13 +16,12 @@ test("USER_AGENT embeds KIMI_CLI_VERSION", () => {
   expect(C.USER_AGENT).toBe(`KimiCLI/${C.KIMI_CLI_VERSION}`)
 })
 
-test("OAuth constants match upstream kimi-cli exactly", () => {
-  // Pinned values from research/kimi-cli/src/kimi_cli/auth/oauth.py. If these
-  // drift from upstream, tokens are issued against the wrong client and the
-  // plugin no longer mirrors official kimi-cli auth.
-  expect(C.OAUTH_HOST).toBe("https://auth.kimi.com")
-  expect(C.OAUTH_DEVICE_AUTH_URL).toBe("https://auth.kimi.com/api/oauth/device_authorization")
-  expect(C.OAUTH_TOKEN_URL).toBe("https://auth.kimi.com/api/oauth/token")
+test("OAuth constants use the official global Kimi Code region", () => {
+  // Global endpoints from research/kimi-code/packages/account/src/region.ts.
+  expect(C.OAUTH_HOST).toBe("https://auth.kimi.ai")
+  expect(C.OAUTH_DEVICE_AUTH_URL).toBe("https://auth.kimi.ai/api/oauth/device_authorization")
+  expect(C.OAUTH_TOKEN_URL).toBe("https://auth.kimi.ai/api/oauth/token")
+  expect(C.API_BASE_URL).toBe("https://api.kimi.ai/coding/v1")
   expect(C.OAUTH_CLIENT_ID).toBe("17e5f671-d194-4dfb-9706-5516cb48c098")
   expect(C.OAUTH_DEVICE_GRANT).toBe("urn:ietf:params:oauth:grant-type:device_code")
   expect(C.OAUTH_REFRESH_GRANT).toBe("refresh_token")
