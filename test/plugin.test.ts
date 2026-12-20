@@ -1087,7 +1087,7 @@ test("auth callback prints a schema-valid config snippet with top-level model va
 })
 
 
-function makeV2Context() {
+function makeV2Context(credential?: any) {
   const integration = { id: PROVIDER_ID, name: PROVIDER_ID }
   const methods: any[] = []
   const providers: any[] = []
@@ -1109,8 +1109,8 @@ function makeV2Context() {
           },
         }),
       connection: {
-        active: async () => undefined,
-        resolve: async () => undefined,
+        active: async () => (credential ? { integrationID: PROVIDER_ID, id: "test-connection" } : undefined),
+        resolve: async () => credential,
       },
     },
     provider: {
@@ -1129,6 +1129,47 @@ function makeV2Context() {
     },
   } as unknown as Parameters<typeof pluginModule.setup>[0]
   return { ctx, integration, methods, providers, hooks }
+}
+
+function makeV2Credential(metadata?: Record<string, unknown>) {
+  return {
+    type: "oauth",
+    methodID: "kimi-subscription",
+    access: "access-1",
+    refresh: "refresh-1",
+    expires: Date.now() + 900_000,
+    metadata,
+  }
+}
+
+async function setupV2WithModels(models: Array<Record<string, unknown>>) {
+  const credential = makeV2Credential()
+  mock = installFetchMock((call) => {
+    if (call.url.endsWith("/coding/v1/models")) return { body: { data: models } }
+    throw new Error(`Unexpected request: ${call.url}`)
+  })
+  const context = makeV2Context(credential)
+  await pluginModule.setup(context.ctx)
+  return { ...context, credential }
+}
+
+async function callV2Request(
+  hook: (event: any) => Promise<void>,
+  modelID: string,
+  variant: string | undefined,
+  initial: Record<string, unknown> = {},
+) {
+  const event = {
+    sessionID: "session-v2",
+    model: { providerID: PROVIDER_ID, id: modelID, variant },
+    request: new Request("https://api.kimi.ai/coding/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: modelID, ...initial }),
+    }),
+  }
+  await hook(event)
+  return (await event.request.json()) as Record<string, any>
 }
 
 test("v2 setup registers Kimi subscription OAuth and its model", async () => {
@@ -1191,6 +1232,125 @@ test("v2 http.request adds Kimi headers and variant body fields", async () => {
     expect(event.request.headers.get("user-agent")).toMatch(/^KimiCLI\//)
     expect(event.request.headers.get("x-msh-device-id")).toMatch(/^[0-9a-f]{32}$/)
   }
+})
+
+
+test("v2 registers discovered protocols, reasoning variants, and default effort per model", async () => {
+  const models = [
+    {
+      id: "openai-model",
+      reasoning: { type: "both", effort: { valid: ["low", "high"], default: "high" } },
+    },
+    {
+      id: "anthropic-model",
+      protocol: "anthropic",
+      reasoning: { type: "only", effort: { valid: ["low", "high"] } },
+    },
+    {
+      id: "responses-model",
+      protocol: "response",
+      reasoning: { type: "both", effort: { valid: ["low", "high"] } },
+    },
+    { id: "plain-model", reasoning: { type: "none" } },
+  ]
+  const { providers } = await setupV2WithModels(models)
+
+  expect(providers).toHaveLength(1)
+  expect(providers[0].models.map((model: { id: string }) => model.id)).toEqual(models.map((model) => model.id))
+  const [openai, anthropic, responses, plain] = providers[0].models
+  expect(openai.package).toBeUndefined()
+  expect(openai.variants.map((variant: { id: string }) => variant.id)).toEqual(["off", "auto", "low", "high"])
+  expect(openai.experimental.defaultVariant).toBe("high")
+  expect(anthropic.package).toBe("@opencode/ai/providers/anthropic-compatible")
+  expect(anthropic.variants.map((variant: { id: string }) => variant.id)).toEqual(["auto", "low", "high"])
+  expect(responses.package).toBe("@opencode/ai/providers/openai-compatible/responses")
+  expect(responses.variants.map((variant: { id: string }) => variant.id)).toEqual(["off", "auto", "low", "high"])
+  expect(plain.package).toBeUndefined()
+  expect(plain.variants).toEqual([])
+})
+
+test("v2 request fields follow discovered reasoning and wire protocol", async () => {
+  const models = [
+    { id: "anthropic-model", protocol: "anthropic", reasoning: { type: "only", effort: { valid: ["high"] } } },
+    { id: "responses-model", protocol: "response", reasoning: { type: "both", effort: { valid: ["high"] } } },
+    { id: "plain-model", reasoning: { type: "none" } },
+  ]
+  const { hooks } = await setupV2WithModels(models)
+  const hook = hooks["http.request"]!
+
+  const plain = await callV2Request(hook, "plain-model", undefined, {
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+    reasoning: { effort: "high" },
+    output_config: { effort: "high" },
+  })
+  expect(plain.prompt_cache_key).toBe("session-v2")
+  expect(plain.thinking).toBeUndefined()
+  expect(plain.reasoning_effort).toBeUndefined()
+  expect(plain.reasoning).toBeUndefined()
+  expect(plain.output_config).toBeUndefined()
+
+  const alwaysThinking = await callV2Request(hook, "anthropic-model", "off", {
+    prompt_cache_key: "stale",
+    reasoning_effort: "high",
+    output_config: { effort: "low", preserve: true },
+    metadata: { existing: "kept" },
+  })
+  expect(alwaysThinking.prompt_cache_key).toBeUndefined()
+  expect(alwaysThinking.reasoning_effort).toBeUndefined()
+  expect(alwaysThinking.thinking).toEqual({ type: "enabled" })
+  expect(alwaysThinking.output_config).toEqual({ preserve: true })
+  expect(alwaysThinking.metadata).toEqual({ existing: "kept", user_id: "session-v2" })
+
+  const anthropicHigh = await callV2Request(hook, "anthropic-model", "high")
+  expect(anthropicHigh.thinking).toEqual({ type: "enabled" })
+  expect(anthropicHigh.output_config).toEqual({ effort: "high" })
+  expect(anthropicHigh.reasoning_effort).toBeUndefined()
+
+  const responsesHigh = await callV2Request(hook, "responses-model", "high", {
+    thinking: { type: "enabled" },
+    reasoning_effort: "high",
+  })
+  expect(responsesHigh.prompt_cache_key).toBe("session-v2")
+  expect(responsesHigh.thinking).toBeUndefined()
+  expect(responsesHigh.reasoning_effort).toBeUndefined()
+  expect(responsesHigh.reasoning).toEqual({ effort: "high", summary: "auto" })
+  expect(responsesHigh.include).toEqual(["reasoning.encrypted_content"])
+
+  const responsesOff = await callV2Request(hook, "responses-model", "off")
+  expect(responsesOff.reasoning).toEqual({ effort: "none", summary: "auto" })
+
+  const responsesAuto = await callV2Request(hook, "responses-model", "auto", {
+    reasoning: { effort: "high", preserve: true },
+  })
+  expect(responsesAuto.reasoning).toEqual({ preserve: true })
+})
+
+test("v2 refresh retains the current refresh token when Kimi omits a replacement", async () => {
+  const { ctx, methods } = makeV2Context()
+  await pluginModule.setup(ctx)
+  mock = installFetchMock((call) => {
+    if (call.url.endsWith("/coding/v1/models")) return { body: { data: [] } }
+    return { body: { access_token: "access-2", token_type: "Bearer", expires_in: 900 } }
+  })
+
+  const refreshed = await methods[0].refresh(makeV2Credential({ account: "kept" }))
+  expect(refreshed).toMatchObject({
+    type: "oauth",
+    methodID: "kimi-subscription",
+    access: "access-2",
+    refresh: "refresh-1",
+    metadata: { account: "kept", models: [] },
+  })
+})
+
+test("v2 refresh rejects malformed successful token responses", async () => {
+  const { ctx, methods } = makeV2Context()
+  await pluginModule.setup(ctx)
+  mock = installFetchMock(() => ({ body: {} }))
+
+  await expect(methods[0].refresh(makeV2Credential())).rejects.toThrow(/malformed successful response/)
+  expect(mock.calls).toHaveLength(1)
 })
 
 

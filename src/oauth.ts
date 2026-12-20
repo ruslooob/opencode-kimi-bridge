@@ -34,6 +34,72 @@ function formBody(params: Record<string, string>): string {
   return new URLSearchParams(params).toString()
 }
 
+function responseRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("kimi oauth: malformed successful response (expected a JSON object)")
+  }
+  return value as Record<string, unknown>
+}
+
+function requiredString(data: Record<string, unknown>, key: string) {
+  const value = data[key]
+  if (typeof value !== "string" || !value) throw new Error(`kimi oauth: malformed successful response (${key})`)
+  return value
+}
+
+function positiveNumber(data: Record<string, unknown>, key: string) {
+  const raw = data[key]
+  const value = typeof raw === "string" && raw.trim() ? Number(raw) : raw
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`kimi oauth: malformed successful response (${key})`)
+  }
+  if (key === "expires_in" && !Number.isFinite(Date.now() + value * 1000)) {
+    throw new Error(`kimi oauth: malformed successful response (${key})`)
+  }
+  return value
+}
+
+function httpUrl(data: Record<string, unknown>, key: string) {
+  const value = requiredString(data, key)
+  try {
+    const url = new URL(value)
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("invalid protocol")
+  } catch {
+    throw new Error(`kimi oauth: malformed successful response (${key})`)
+  }
+  return value
+}
+
+function parseDeviceAuth(value: unknown): DeviceAuth {
+  const data = responseRecord(value)
+  const complete = data.verification_uri_complete
+  if (complete !== undefined) httpUrl(data, "verification_uri_complete")
+  return {
+    device_code: requiredString(data, "device_code"),
+    user_code: requiredString(data, "user_code"),
+    verification_uri: httpUrl(data, "verification_uri"),
+    verification_uri_complete: complete as string | undefined,
+    expires_in: positiveNumber(data, "expires_in"),
+    interval: data.interval === undefined ? 5 : positiveNumber(data, "interval"),
+  }
+}
+
+function parseTokenResponse(value: unknown, previousRefresh?: string): TokenResponse {
+  const data = responseRecord(value)
+  const rawRefresh = data.refresh_token
+  const refresh = rawRefresh === undefined ? previousRefresh : rawRefresh
+  if (typeof refresh !== "string" || !refresh) {
+    throw new Error("kimi oauth: malformed successful response (refresh_token)")
+  }
+  const tokenType = data.token_type
+  return {
+    access_token: requiredString(data, "access_token"),
+    refresh_token: refresh,
+    token_type: typeof tokenType === "string" && tokenType ? tokenType : "Bearer",
+    expires_in: positiveNumber(data, "expires_in"),
+  }
+}
+
 async function postForm<T>(url: string, params: Record<string, string>): Promise<T> {
   const res = await fetch(url, {
     method: "POST",
@@ -67,9 +133,11 @@ export async function startDeviceAuth(): Promise<DeviceAuth> {
   // kimi-cli v1.41.0 dropped the `scope` parameter from the device
   // authorization request (research/kimi-cli/src/kimi_cli/auth/oauth.py,
   // request_device_authorization). Only `client_id` is sent now.
-  return postForm<DeviceAuth>(OAUTH_DEVICE_AUTH_URL, {
-    client_id: OAUTH_CLIENT_ID,
-  })
+  return parseDeviceAuth(
+    await postForm<unknown>(OAUTH_DEVICE_AUTH_URL, {
+      client_id: OAUTH_CLIENT_ID,
+    }),
+  )
 }
 
 /**
@@ -83,11 +151,13 @@ export async function pollDeviceToken(device: DeviceAuth): Promise<TokenResponse
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, interval))
     try {
-      return await postForm<TokenResponse>(OAUTH_TOKEN_URL, {
-        client_id: OAUTH_CLIENT_ID,
-        device_code: device.device_code,
-        grant_type: OAUTH_DEVICE_GRANT,
-      })
+      return parseTokenResponse(
+        await postForm<unknown>(OAUTH_TOKEN_URL, {
+          client_id: OAUTH_CLIENT_ID,
+          device_code: device.device_code,
+          grant_type: OAUTH_DEVICE_GRANT,
+        }),
+      )
     } catch (err) {
       const code = (err as { code?: string }).code
       if (code === "authorization_pending") continue
@@ -157,7 +227,13 @@ export async function refreshToken(refresh: string): Promise<TokenResponse> {
         throw err
       }
 
-      return json as TokenResponse
+      try {
+        return parseTokenResponse(json, refresh)
+      } catch (error) {
+        const malformed = error as Error & { status?: number }
+        malformed.status = res.status
+        throw malformed
+      }
     } catch (err) {
       const status = (err as { status?: number }).status
       const retryable = status === undefined || REFRESH_RETRYABLE_STATUSES.has(status)
@@ -183,6 +259,14 @@ export type KimiModelInfo = {
   supports_reasoning?: boolean
   supports_image_in?: boolean
   supports_video_in?: boolean
+  protocol?: string
+  reasoning?: {
+    type?: string
+    effort?: {
+      valid?: string[]
+      default?: string
+    }
+  }
 }
 
 /**

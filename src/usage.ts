@@ -68,7 +68,7 @@ function formatResetTime(value: string) {
     input = `${base}.${(fraction ?? "").slice(0, 3)}Z`
   }
   const resetAt = Date.parse(input)
-  if (Number.isNaN(resetAt)) return `resets at ${value}`
+  if (Number.isNaN(resetAt)) return
   const seconds = Math.max(0, Math.floor((resetAt - Date.now()) / 1000))
   return seconds === 0 ? "reset now" : `resets in ${formatDuration(seconds)}`
 }
@@ -117,8 +117,43 @@ function limitLabel(item: Record<string, unknown>, detail: Record<string, unknow
   return `Limit #${idx + 1}`
 }
 
+function toRatio(value: unknown) {
+  if (typeof value !== "number" && typeof value !== "string") return
+  if (typeof value === "string" && !value.trim()) return
+  const ratio = Number(value)
+  if (!Number.isFinite(ratio)) return
+  return Math.min(Math.max(ratio, 0), 1)
+}
+
+function quotaUsageRow(data: Record<string, unknown>, label: string): UsageRow | undefined {
+  const ratio = toRatio(data.used_ratio)
+  if (ratio === undefined) return
+  const resetTime = data.reset_time
+  return {
+    label,
+    used: ratio,
+    limit: 1,
+    resetHint: typeof resetTime === "string" && resetTime ? resetHint(data) : undefined,
+  }
+}
+
 export function parseUsagePayload(payload: Record<string, unknown>) {
   const rows: UsageRow[] = []
+  const usages = asRecord(payload.usages)
+  if (usages) {
+    const quotas = [
+      ["limit_5h", "5h limit"],
+      ["limit_7d", "Weekly limit"],
+      ["limit_month_total", "Monthly limit"],
+    ] as const
+    for (const [key, label] of quotas) {
+      const data = asRecord(usages[key])
+      if (!data) continue
+      const row = quotaUsageRow(data, label)
+      if (row) rows.push(row)
+    }
+  }
+
   const usage = asRecord(payload.usage)
   if (usage) {
     const row = toUsageRow(usage, "Weekly limit")

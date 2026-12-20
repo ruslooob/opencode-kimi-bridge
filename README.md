@@ -53,12 +53,12 @@ After approval, choose any discovered model. For example, K3.1 Pro appears as `k
 
 ### Reasoning variants
 
-Cycle variants with OpenCode's variant keybind. The default is Ctrl+T.
+Cycle variants with OpenCode's variant keybind. The default is Ctrl+T. Available variants and efforts come from each model's discovery metadata:
 
-- `off`: sends `thinking: { "type": "disabled" }`.
-- `auto`: omits `thinking` and `reasoning_effort` so the server chooses.
-- `low`, `medium`, `high`: enables thinking with the matching effort.
-- The default variant enables thinking without an explicit effort.
+- For switchable reasoning models, `off` disables thinking and `auto` lets the server choose.
+- Thinking-only models omit `off`; models without reasoning have no reasoning variants.
+- Discovered effort levels enable thinking with the matching effort, and a discovered default effort is selected by default.
+- Anthropic and Responses models use their native reasoning request fields instead of Chat Completions fields.
 
 ### Usage
 

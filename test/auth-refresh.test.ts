@@ -131,3 +131,40 @@ test("ensureFreshStoredAuth does not fail when cleanup cannot verify lock owners
   expect(auth.access).toBe("fresh")
   expect(mock.calls).toHaveLength(1)
 })
+
+test("ensureFreshStoredAuth keeps the previous refresh token when the server omits it", async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-kimi-auth-refresh-"))
+  previousXdgDataHome = process.env.XDG_DATA_HOME
+  process.env.XDG_DATA_HOME = root
+  await writeAuthStore(root, {
+    type: "oauth",
+    access: "stale",
+    refresh: "refresh-1",
+    expires: Date.now() - 1_000,
+  })
+  mock = installFetchMock(() => ({
+    body: { access_token: "fresh", token_type: "Bearer", expires_in: 900 },
+  }))
+
+  const auth = await ensureFreshStoredAuth()
+  expect(auth.refresh).toBe("refresh-1")
+  const stored = JSON.parse(await fs.readFile(authStorePath(root), "utf8")) as Record<string, any>
+  expect(stored[PROVIDER_ID]).toMatchObject({ access: "fresh", refresh: "refresh-1" })
+})
+
+test("ensureFreshStoredAuth leaves valid credentials untouched after a malformed token response", async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-kimi-auth-refresh-"))
+  previousXdgDataHome = process.env.XDG_DATA_HOME
+  process.env.XDG_DATA_HOME = root
+  await writeAuthStore(root, {
+    type: "oauth",
+    access: "stale",
+    refresh: "refresh-1",
+    expires: Date.now() - 1_000,
+  })
+  const before = await fs.readFile(authStorePath(root), "utf8")
+  mock = installFetchMock(() => ({ body: {} }))
+
+  await expect(ensureFreshStoredAuth()).rejects.toThrow(/malformed successful response/)
+  expect(await fs.readFile(authStorePath(root), "utf8")).toBe(before)
+})

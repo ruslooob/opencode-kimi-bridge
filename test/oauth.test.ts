@@ -46,6 +46,39 @@ test("startDeviceAuth posts client_id as form-encoded to the device endpoint", a
   })
 })
 
+test("startDeviceAuth applies the RFC default interval and normalizes numeric seconds", async () => {
+  mock = installFetchMock(() => ({
+    body: {
+      device_code: "dc",
+      user_code: "USER-1234",
+      verification_uri: "https://www.kimi.ai/code/authorize_device",
+      expires_in: "600",
+    },
+  }))
+  const device = await startDeviceAuth()
+  expect(device.expires_in).toBe(600)
+  expect(device.interval).toBe(5)
+})
+
+test("refreshToken retains the supplied refresh_token when the server omits it", async () => {
+  mock = installFetchMock(() => ({
+    body: { access_token: "a2", expires_in: 900 },
+  }))
+  const tokens = await refreshToken("r1")
+  expect(tokens).toEqual({ access_token: "a2", refresh_token: "r1", token_type: "Bearer", expires_in: 900 })
+})
+
+test("refreshToken rejects malformed HTTP-200 responses without retrying", async () => {
+  mock = installFetchMock(() => ({ body: {} }))
+  await expect(refreshToken("r1")).rejects.toThrow(/malformed successful response/)
+  expect(mock.calls).toHaveLength(1)
+})
+
+test("startDeviceAuth rejects malformed HTTP-200 responses", async () => {
+  mock = installFetchMock(() => ({ body: { device_code: "dc" } }))
+  await expect(startDeviceAuth()).rejects.toThrow(/malformed successful response/)
+})
+
 test("refreshToken posts grant_type=refresh_token and returns normalized shape", async () => {
   mock = installFetchMock(() => ({
     body: { access_token: "a2", refresh_token: "r2", token_type: "Bearer", expires_in: 900 },

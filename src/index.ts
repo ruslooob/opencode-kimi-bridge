@@ -701,53 +701,186 @@ function discoveryMetadata(models: KimiModelInfo[]) {
   }
 }
 
+const DEFAULT_REASONING_EFFORTS = ["low", "medium", "high"]
+
+function v2ModelPackage(model: KimiModelInfo) {
+  switch (model.protocol) {
+    case "response":
+      return "@opencode/ai/providers/openai-compatible/responses"
+    case "anthropic":
+      return "@opencode/ai/providers/anthropic-compatible"
+    default:
+      return undefined
+  }
+}
+
+function v2Reasoning(model: KimiModelInfo | undefined) {
+  if (!model) return { type: "both" as const, efforts: DEFAULT_REASONING_EFFORTS, defaultEffort: undefined }
+  const configured = model?.reasoning?.type
+  const type =
+    configured === "none" || configured === "only" || configured === "both"
+      ? configured
+      : configured !== undefined
+        ? "none"
+        : model?.supports_reasoning
+          ? "both"
+          : "none"
+  const valid = model?.reasoning?.effort?.valid
+  const efforts = Array.isArray(valid)
+    ? [
+        ...new Set(
+          valid.filter(
+            (effort): effort is string =>
+              typeof effort === "string" && effort.length > 0 && effort !== "off" && effort !== "auto",
+          ),
+        ),
+      ]
+    : []
+  const configuredDefault = model?.reasoning?.effort?.default
+  const defaultEffort =
+    typeof configuredDefault === "string" &&
+    configuredDefault.length > 0 &&
+    configuredDefault !== "off" &&
+    configuredDefault !== "auto" &&
+    (!Array.isArray(valid) || efforts.includes(configuredDefault))
+      ? configuredDefault
+      : undefined
+  if (defaultEffort && !efforts.includes(defaultEffort)) efforts.push(defaultEffort)
+  return { type, efforts, defaultEffort }
+}
+
+function v2Variants(model: KimiModelInfo): Model.Info["variants"] {
+  const reasoning = v2Reasoning(model)
+  if (reasoning.type === "none") return []
+  const variants = [
+    ...(reasoning.type === "both" ? ["off"] : []),
+    "auto",
+    ...reasoning.efforts,
+  ]
+  return variants.map((variant) => ({ id: Model.VariantID.make(variant) }))
+}
+
 function v2Model(model: KimiModelInfo): Model.Info {
   const id = Model.ID.make(model.id)
   const input = ["text", ...(model.supports_image_in === false ? [] : ["image"])]
   if (model.supports_video_in) input.push("video")
+  const reasoning = v2Reasoning(model)
+  const defaultEffort = reasoning.type === "none" ? undefined : reasoning.defaultEffort
+  const packageName = v2ModelPackage(model)
   return {
     ...Model.Info.default(V2_PROVIDER_ID, id),
     modelID: id,
     name: model.display_name ?? model.id,
+    ...(packageName ? { package: packageName } : {}),
     capabilities: { tools: true, input, output: ["text"] },
     cost: [],
     limit: {
       context: model.context_length ?? 200_000,
       output: 32_000,
     },
-    variants: ["off", "auto", "low", "medium", "high"].map((variant) => ({
-      id: Model.VariantID.make(variant),
-    })),
+    variants: v2Variants(model),
+    ...(defaultEffort ? { experimental: { defaultVariant: Model.VariantID.make(defaultEffort) } } : {}),
   }
 }
 
 function v2Models(models: KimiModelInfo[]) {
   const unique = new Map(models.map((model) => [model.id, model]))
-  if (unique.size === 0) unique.set(MODEL_ID, { id: MODEL_ID, display_name: "Kimi For Coding" })
+  if (unique.size === 0) {
+    unique.set(MODEL_ID, {
+      id: MODEL_ID,
+      display_name: "Kimi For Coding",
+      reasoning: { type: "both", effort: { valid: DEFAULT_REASONING_EFFORTS } },
+    })
+  }
   return Array.from(unique.values(), v2Model)
 }
 
-function applyV2RequestFields(body: Record<string, unknown>, event: { sessionID: string; model: Model.Ref }) {
-  body.prompt_cache_key = event.sessionID
+function deleteNestedField(body: Record<string, unknown>, key: string, field: string) {
+  const nested = asRecord(body[key])
+  if (!nested) return
+  const next = { ...nested }
+  delete next[field]
+  if (Object.keys(next).length === 0) {
+    delete body[key]
+  } else {
+    body[key] = next
+  }
+}
+
+function setNestedField(body: Record<string, unknown>, key: string, field: string, value: unknown) {
+  body[key] = { ...asRecord(body[key]), [field]: value }
+}
+
+function setV2ResponsesEffort(body: Record<string, unknown>, effort: string) {
+  body.reasoning = { ...asRecord(body.reasoning), effort, summary: "auto" }
+  const include = Array.isArray(body.include) ? body.include : []
+  if (!include.includes("reasoning.encrypted_content")) include.push("reasoning.encrypted_content")
+  body.include = include
+}
+
+function applyV2RequestFields(
+  body: Record<string, unknown>,
+  event: { sessionID: string; model: Model.Ref },
+  model?: KimiModelInfo,
+) {
   delete body.reasoningEffort
-  switch (event.model.variant) {
-    case "off":
-      body.thinking = { type: "disabled" }
-      delete body.reasoning_effort
-      break
-    case "auto":
+  const reasoning = v2Reasoning(model)
+  const variant = event.model.variant
+  const state =
+    reasoning.type === "none"
+      ? "none"
+      : variant === "off" && reasoning.type === "both"
+        ? "disabled"
+        : variant === "auto" && reasoning.type === "both"
+          ? "auto"
+          : "enabled"
+  const effort = state === "enabled" && variant && reasoning.efforts.includes(variant) ? variant : undefined
+
+  if (model?.protocol === "anthropic") {
+    delete body.prompt_cache_key
+    delete body.reasoning_effort
+    delete body.reasoning
+    setNestedField(body, "metadata", "user_id", event.sessionID)
+    if (state === "none" || state === "auto") {
       delete body.thinking
-      delete body.reasoning_effort
-      break
-    case "low":
-    case "medium":
-    case "high":
-      body.thinking = { type: "enabled" }
-      body.reasoning_effort = event.model.variant
-      break
-    default:
-      body.thinking ??= { type: "enabled" }
-      break
+      deleteNestedField(body, "output_config", "effort")
+      return
+    }
+    body.thinking = { type: state === "disabled" ? "disabled" : "enabled" }
+    if (effort) {
+      setNestedField(body, "output_config", "effort", effort)
+    } else {
+      deleteNestedField(body, "output_config", "effort")
+    }
+    return
+  }
+
+  body.prompt_cache_key = event.sessionID
+  if (model?.protocol === "response") {
+    delete body.thinking
+    delete body.reasoning_effort
+    if (state === "disabled") {
+      setV2ResponsesEffort(body, "none")
+    } else if (effort) {
+      setV2ResponsesEffort(body, effort)
+    } else {
+      deleteNestedField(body, "reasoning", "effort")
+    }
+    return
+  }
+
+  delete body.reasoning
+  deleteNestedField(body, "output_config", "effort")
+  if (state === "none" || state === "auto") {
+    delete body.thinking
+    delete body.reasoning_effort
+    return
+  }
+  body.thinking = { type: state === "disabled" ? "disabled" : "enabled" }
+  if (effort) {
+    body.reasoning_effort = effort
+  } else {
+    delete body.reasoning_effort
   }
 }
 
@@ -828,7 +961,7 @@ async function setupV2(ctx: V2Context) {
         await ctx.provider.reload()
         return Credential.OAuth.make({
           ...credential,
-          refresh: tokens.refresh_token,
+          refresh: tokens.refresh_token ?? credential.refresh,
           access: tokens.access_token,
           expires: Date.now() + tokens.expires_in * 1000,
           metadata: { ...credential.metadata, ...discoveryMetadata(discovery) },
@@ -869,7 +1002,11 @@ async function setupV2(ctx: V2Context) {
       try {
         const parsed = JSON.parse(text)
         if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return
-        applyV2RequestFields(parsed as Record<string, unknown>, event)
+        applyV2RequestFields(
+          parsed as Record<string, unknown>,
+          event,
+          discovery.find((model) => model.id === event.model.id),
+        )
         event.request = new Request(event.request, { body: JSON.stringify(parsed) })
       } catch {}
     },

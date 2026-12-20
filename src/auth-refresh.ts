@@ -154,7 +154,7 @@ export async function refreshAuthWithLock(auth: OAuthAuth, options: RefreshOptio
       const tokens = await refreshToken(current.refresh)
       const next: OAuthAuth = {
         type: "oauth",
-        refresh: tokens.refresh_token,
+        refresh: tokens.refresh_token ?? current.refresh,
         access: tokens.access_token,
         expires: Date.now() + tokens.expires_in * 1000,
       }

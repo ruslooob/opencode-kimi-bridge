@@ -65,6 +65,14 @@ export function kimiDeviceModel(input?: {
   const system = input?.system ?? os.type()
   const release = input?.release ?? os.release()
   const machine = input?.machine ?? os.machine?.() ?? os.arch()
+  // Python's platform.machine() reports AMD64/ARM64 on Windows, whereas
+  // Node's os.machine() follows the Unix spellings x86_64/aarch64.
+  const normalizedMachine =
+    system === "Windows_NT" && /^(x86_64|x64)$/i.test(machine)
+      ? "AMD64"
+      : system === "Windows_NT" && /^(aarch64|arm64)$/i.test(machine)
+        ? "ARM64"
+        : machine
 
   if (system === "Darwin") {
     const version = input?.macVersion ?? macProductVersion() ?? release
@@ -77,9 +85,9 @@ export function kimiDeviceModel(input?: {
     const parts = release.split(".")
     const build = Number(parts[2] ?? "")
     const label = parts[0] === "10" ? (Number.isFinite(build) && build >= 22000 ? "11" : "10") : release
-    if (label && machine) return `Windows ${label} ${machine}`
+    if (label && normalizedMachine) return `Windows ${label} ${normalizedMachine}`
     if (label) return `Windows ${label}`
-    return `Windows ${machine}`.trim()
+    return `Windows ${normalizedMachine}`.trim()
   }
 
   if (system) {
@@ -100,9 +108,19 @@ export function kimiDeviceModel(input?: {
  * Coding Agents". Node equivalents:
  *   - platform.system()  → os.type()     ("Linux"/"Darwin"/"Windows_NT")
  *   - platform.release() → os.release()
- *   - platform.machine() → os.machine?.() (Node 20+ "x86_64"; NOT os.arch() which says "x64")
- *   - platform.version() → os.version()  (kernel build string on Linux)
+ *   - platform.machine() → os.machine?.(), normalized to Python's Windows names
+ *   - platform.version() → os.release() on Windows; os.version() elsewhere
  */
+export function kimiOsVersion(input?: { system?: string; release?: string; version?: string }) {
+  const system = input?.system ?? os.type()
+  const release = input?.release ?? os.release()
+  const version = input?.version ?? os.version?.()
+  // Node's os.version() returns the Windows edition (for example,
+  // "Windows 10 Pro"); Python's platform.version() returns the kernel version.
+  if (system === "Windows_NT" && release) return release
+  return version || `${system} ${release}`.trim()
+}
+
 export function kimiHeaders(): Record<string, string> {
   return {
     "User-Agent": USER_AGENT,
@@ -111,6 +129,6 @@ export function kimiHeaders(): Record<string, string> {
     "X-Msh-Device-Name": asciiHeaderValue(os.hostname() || "unknown"),
     "X-Msh-Device-Model": asciiHeaderValue(kimiDeviceModel()),
     "X-Msh-Device-Id": getDeviceId(),
-    "X-Msh-Os-Version": asciiHeaderValue(os.version?.() || `${os.type()} ${os.release()}`),
+    "X-Msh-Os-Version": asciiHeaderValue(kimiOsVersion()),
   }
 }

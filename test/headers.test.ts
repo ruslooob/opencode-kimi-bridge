@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { KIMI_CLI_VERSION, USER_AGENT } from "../src/constants.ts"
-import { asciiHeaderValue, getDeviceId, kimiDeviceModel, kimiHeaders } from "../src/headers.ts"
+import { asciiHeaderValue, getDeviceId, kimiDeviceModel, kimiHeaders, kimiOsVersion } from "../src/headers.ts"
 
 // Note: getDeviceId() reads/writes ~/.kimi/device_id. That file is shared
 // with kimi-cli on purpose (AGENTS.md rule 2) and the function is
@@ -79,15 +79,22 @@ test("kimiDeviceModel mirrors kimi-cli Darwin and Windows special cases", () => 
   expect(kimiDeviceModel({ system: "Darwin", release: "23.6.0", machine: "arm64", macVersion: "15.4.1" })).toBe(
     "macOS 15.4.1 arm64",
   )
-  expect(kimiDeviceModel({ system: "Windows_NT", release: "10.0.26100", machine: "x64" })).toBe("Windows 11 x64")
-  expect(kimiDeviceModel({ system: "Windows_NT", release: "10.0.19045", machine: "x64" })).toBe("Windows 10 x64")
+  expect(kimiDeviceModel({ system: "Windows_NT", release: "10.0.26100", machine: "x86_64" })).toBe(
+    "Windows 11 AMD64",
+  )
+  expect(kimiDeviceModel({ system: "Windows_NT", release: "10.0.19045", machine: "x64" })).toBe(
+    "Windows 10 AMD64",
+  )
+  expect(kimiDeviceModel({ system: "Windows_NT", release: "10.0.26100", machine: "aarch64" })).toBe(
+    "Windows 11 ARM64",
+  )
   expect(kimiDeviceModel({ system: "Linux", release: "6.8.0", machine: "x86_64" })).toBe("Linux 6.8.0 x86_64")
 })
 
-test("X-Msh-Os-Version matches os.version() (kernel build string on Linux)", () => {
-  const h = kimiHeaders()
-  // `os.version()` exists in Node 13.13+ — be lenient if missing.
-  if (typeof os.version === "function") {
-    expect(h["X-Msh-Os-Version"]).toBe(os.version())
-  }
+test("X-Msh-Os-Version uses Python-compatible Windows kernel and native version elsewhere", () => {
+  expect(
+    kimiOsVersion({ system: "Windows_NT", release: "10.0.19045", version: "Windows 10 Pro" }),
+  ).toBe("10.0.19045")
+  expect(kimiOsVersion({ system: "Linux", release: "6.8.0", version: "#1 SMP" })).toBe("#1 SMP")
+  expect(kimiHeaders()["X-Msh-Os-Version"]).toBe(asciiHeaderValue(kimiOsVersion()))
 })
